@@ -1582,6 +1582,12 @@ textarea {
   pointer-events: none;
 }
 
+.guest-share__file-hint {
+  margin: -0.35rem 0 0;
+  color: color-mix(in srgb, var(--ink) 62%, transparent);
+  font-size: 0.9rem;
+}
+
 .guest-share__submit {
   min-height: 3.35rem;
   width: 100%;

@@ -1588,6 +1588,13 @@ textarea {
   font-size: 0.9rem;
 }
 
+.guest-share__video {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: #1a0f14;
+}
+
 .guest-share__submit {
   min-height: 3.35rem;
   width: 100%;

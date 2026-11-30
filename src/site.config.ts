@@ -65,8 +65,8 @@ export const site = {
   },
   share: {
     eyebrow: "From your phone",
-    headline: "Share your photos",
-    body: "Scan the table QR or open Share to upload moments from the day. Name and note are optional. Viewing the album needs the PIN.",
+    headline: "Share your moments",
+    body: "Scan the table QR or open Share to upload photos and short videos from the day. Name and note are optional. Viewing the album needs the PIN.",
     /** Public site origin used inside the QR code (QR appends /share). */
     publicUrl: "https://www.kellyandseun.xyz",
   },

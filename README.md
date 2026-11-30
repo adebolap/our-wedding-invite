@@ -1,6 +1,6 @@
 # Our Wedding Invite
 
-A celebration site for **Kelly & Seun**, with a guest photo album backed by Postgres.
+A celebration site for **Kelly & Seun**, with a guest photo & video album backed by Postgres (+ Vercel Blob for videos).
 
 ## Customize
 
@@ -12,15 +12,15 @@ Edit [`src/site.config.ts`](src/site.config.ts) to set:
 - Images under `public/`
 - Guest share QR target (`share.publicUrl`)
 
-## Guest photo album
+## Guest photo & video album
 
-Guests can scan the Share QR code or open `/share` to upload photos (legacy `#share` still works).
+Guests can scan the Share QR code or open `/share` to upload photos and short videos (legacy `#share` still works).
 
-- Schema: `migrations/001_guest_photos.sql`
-- API: `GET/POST /api/photos`, `GET /api/photos/:id`
-- Locally the API uses in-memory PGlite (no setup)
-- On Vercel, connect the Neon integration so `DATABASE_URL` (and ideally `DATABASE_URL_UNPOOLED`) are set for Production and Preview
-- Production uses the Neon serverless driver; local `npm run dev` falls back to PGlite when `DATABASE_URL` is unset
+- Schema: `migrations/001_guest_photos.sql`, `migrations/002_guest_media_storage.sql`
+- Photos stay in Postgres (`bytea`); videos go to **Vercel Blob** with metadata in Postgres
+- API: `GET/POST /api/photos`, `POST /api/photos/upload` (Blob handshake), `POST /api/photos/register`, `GET /api/photos/:id`
+- On Vercel: Neon for `DATABASE_URL`, plus a **Blob** store so `BLOB_READ_WRITE_TOKEN` is set (required for production video uploads)
+- Locally the API uses in-memory PGlite when `DATABASE_URL` is unset; tiny local videos may store in DB, production videos need Blob
 - Set `GUEST_ALBUM_PIN` in Vercel (and in `.env.local` for local `npm run dev`) so guests can unlock album viewing. If the PIN contains `#`, quote it in env files: `GUEST_ALBUM_PIN="#your-pin#"`
 - Migrations run automatically during `npm run build`
 

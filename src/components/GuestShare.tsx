@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react"
+import { upload } from "@vercel/blob/client"
 import QRCode from "qrcode"
 import { site } from "../site.config"
 import { buildShareQrUrl } from "../lib/shareDeepLink"
@@ -10,6 +11,7 @@ type GuestPhoto = {
   mimeType: string
   createdAt: string
   url: string
+  kind?: "image" | "video"
 }
 
 type Status = "idle" | "loading" | "uploading" | "error" | "ready"
@@ -18,6 +20,20 @@ const MAX_EDGE = 1600
 const JPEG_QUALITY = 0.78
 const TARGET_BYTES = 850_000
 const MAX_UPLOAD_FILES = 50
+const MAX_VIDEO_BYTES = 40 * 1024 * 1024
+const VIDEO_MIME = new Set([
+  "video/mp4",
+  "video/webm",
+  "video/quicktime",
+])
+
+function isVideoFile(file: File): boolean {
+  return file.type.startsWith("video/") || VIDEO_MIME.has(file.type)
+}
+
+function mediaKind(mimeType: string): "image" | "video" {
+  return mimeType.startsWith("video/") ? "video" : "image"
+}
 
 async function readApiJson<T>(response: Response): Promise<T> {
   const contentType = response.headers.get("content-type") || ""
@@ -71,6 +87,83 @@ async function compressImage(file: File): Promise<Blob> {
     throw new Error("That photo is still a little large. Try another frame.")
   }
   return blob
+}
+
+async function uploadImageFile(
+  file: File,
+  guestName: string,
+  caption: string,
+): Promise<GuestPhoto[]> {
+  const compressed = await compressImage(file)
+  const body = new FormData()
+  body.append("photo", compressed, "guest.jpg")
+  body.append("guestName", guestName)
+  body.append("caption", caption)
+
+  const response = await fetch("/api/photos", {
+    method: "POST",
+    credentials: "include",
+    body,
+  })
+  const data = await readApiJson<{
+    photo?: GuestPhoto
+    photos?: GuestPhoto[]
+    error?: string
+  }>(response)
+  const batch = data.photos?.length
+    ? data.photos
+    : data.photo
+      ? [data.photo]
+      : []
+  if (!response.ok || batch.length === 0) {
+    throw new Error(data.error || "Could not save that photo.")
+  }
+  return batch
+}
+
+async function uploadVideoFile(
+  file: File,
+  guestName: string,
+  caption: string,
+): Promise<GuestPhoto[]> {
+  if (!VIDEO_MIME.has(file.type) && !file.type.startsWith("video/")) {
+    throw new Error("Use an MP4, WebM, or MOV video.")
+  }
+  if (file.size > MAX_VIDEO_BYTES) {
+    throw new Error("Keep each video under about 40 MB.")
+  }
+
+  const blob = await upload(file.name || "guest-video.mp4", file, {
+    access: "public",
+    handleUploadUrl: "/api/photos/upload",
+    contentType: file.type || "video/mp4",
+  })
+
+  const response = await fetch("/api/photos/register", {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      storageUrl: blob.url,
+      mimeType: file.type || "video/mp4",
+      guestName,
+      caption,
+    }),
+  })
+  const data = await readApiJson<{
+    photo?: GuestPhoto
+    photos?: GuestPhoto[]
+    error?: string
+  }>(response)
+  const batch = data.photos?.length
+    ? data.photos
+    : data.photo
+      ? [data.photo]
+      : []
+  if (!response.ok || batch.length === 0) {
+    throw new Error(data.error || "Could not save that video.")
+  }
+  return batch
 }
 
 type GuestShareProps = {
@@ -215,11 +308,11 @@ export function GuestShare({ focusUpload = false }: GuestShareProps) {
       ? selectedFiles
       : Array.from(input?.files ?? [])
     if (files.length === 0) {
-      setUploadMessage("Choose one or more photos to share.")
+      setUploadMessage("Choose one or more photos or videos to share.")
       return
     }
     if (files.length > MAX_UPLOAD_FILES) {
-      setUploadMessage(`Share up to ${MAX_UPLOAD_FILES} photos at a time.`)
+      setUploadMessage(`Share up to ${MAX_UPLOAD_FILES} items at a time.`)
       return
     }
 
@@ -228,38 +321,20 @@ export function GuestShare({ focusUpload = false }: GuestShareProps) {
     setUploadMessage(
       files.length === 1
         ? "Uploading…"
-        : `Uploading ${files.length} photos…`,
+        : `Uploading ${files.length} items…`,
     )
 
     const uploaded: GuestPhoto[] = []
     try {
       for (let index = 0; index < files.length; index += 1) {
         const file = files[index]!
-        setUploadProgress(`Uploading ${index + 1} of ${files.length}…`)
-        const compressed = await compressImage(file)
-        const body = new FormData()
-        body.append("photo", compressed, `guest-${index + 1}.jpg`)
-        body.append("guestName", guestName)
-        body.append("caption", caption)
-
-        const response = await fetch("/api/photos", {
-          method: "POST",
-          credentials: "include",
-          body,
-        })
-        const data = await readApiJson<{
-          photo?: GuestPhoto
-          photos?: GuestPhoto[]
-          error?: string
-        }>(response)
-        const batch = data.photos?.length
-          ? data.photos
-          : data.photo
-            ? [data.photo]
-            : []
-        if (!response.ok || batch.length === 0) {
-          throw new Error(data.error || "Could not save those photos.")
-        }
+        const label = isVideoFile(file) ? "video" : "photo"
+        setUploadProgress(
+          `Uploading ${label} ${index + 1} of ${files.length}…`,
+        )
+        const batch = isVideoFile(file)
+          ? await uploadVideoFile(file, guestName, caption)
+          : await uploadImageFile(file, guestName, caption)
         uploaded.push(...batch)
       }
 
@@ -276,11 +351,11 @@ export function GuestShare({ focusUpload = false }: GuestShareProps) {
       setUploadMessage(
         unlocked
           ? count === 1
-            ? "Thank you — your photo is in the album."
-            : `Thank you — ${count} photos are in the album.`
+            ? "Thank you — your moment is in the album."
+            : `Thank you — ${count} moments are in the album.`
           : count === 1
-            ? "Thank you — your photo was shared. Unlock the album with the PIN to view everyone's photos."
-            : `Thank you — ${count} photos were shared. Unlock the album with the PIN to view everyone's photos.`,
+            ? "Thank you — your moment was shared. Unlock the album with the PIN to view everyone's media."
+            : `Thank you — ${count} moments were shared. Unlock the album with the PIN to view everyone's media.`,
       )
     } catch (error) {
       setStatus("ready")
@@ -292,7 +367,7 @@ export function GuestShare({ focusUpload = false }: GuestShareProps) {
       setUploadMessage(
         (error instanceof Error
           ? error.message
-          : "Could not save those photos.") + suffix,
+          : "Could not save those files.") + suffix,
       )
       if (unlocked && uploaded.length) {
         setPhotos((current) => [...uploaded, ...current])
@@ -301,9 +376,9 @@ export function GuestShare({ focusUpload = false }: GuestShareProps) {
   }
 
   function filePickerLabel() {
-    if (selectedFiles.length === 0) return "Take or choose photos"
+    if (selectedFiles.length === 0) return "Take or choose photos & videos"
     if (selectedFiles.length === 1) return selectedFiles[0]!.name
-    return `${selectedFiles.length} photos selected`
+    return `${selectedFiles.length} files selected`
   }
 
   const displayUrl = shareUrl.replace(/^https?:\/\//, "")
@@ -371,30 +446,42 @@ export function GuestShare({ focusUpload = false }: GuestShareProps) {
             </p>
           ) : null}
           <ul className="guest-share__grid">
-            {photos.map((photo) => (
-              <li key={photo.id}>
-                <figure className="guest-share__card">
-                  <img
-                    src={photo.url}
-                    alt={
-                      photo.caption ||
-                      (photo.guestName
-                        ? `Photo from ${photo.guestName}`
-                        : "Guest wedding photo")
-                    }
-                    loading="lazy"
-                  />
-                  {(photo.guestName || photo.caption) && (
-                    <figcaption>
-                      {photo.guestName ? (
-                        <strong>{photo.guestName}</strong>
-                      ) : null}
-                      {photo.caption ? <span>{photo.caption}</span> : null}
-                    </figcaption>
-                  )}
-                </figure>
-              </li>
-            ))}
+            {photos.map((photo) => {
+              const kind = photo.kind ?? mediaKind(photo.mimeType)
+              const label =
+                photo.caption ||
+                (photo.guestName
+                  ? `${kind === "video" ? "Video" : "Photo"} from ${photo.guestName}`
+                  : kind === "video"
+                    ? "Guest wedding video"
+                    : "Guest wedding photo")
+              return (
+                <li key={photo.id}>
+                  <figure className="guest-share__card">
+                    {kind === "video" ? (
+                      <video
+                        className="guest-share__video"
+                        src={photo.url}
+                        controls
+                        playsInline
+                        preload="metadata"
+                        aria-label={label}
+                      />
+                    ) : (
+                      <img src={photo.url} alt={label} loading="lazy" />
+                    )}
+                    {(photo.guestName || photo.caption) && (
+                      <figcaption>
+                        {photo.guestName ? (
+                          <strong>{photo.guestName}</strong>
+                        ) : null}
+                        {photo.caption ? <span>{photo.caption}</span> : null}
+                      </figcaption>
+                    )}
+                  </figure>
+                </li>
+              )
+            })}
           </ul>
         </>
       )}
@@ -410,11 +497,11 @@ export function GuestShare({ focusUpload = false }: GuestShareProps) {
           <p className="section__eyebrow">{site.share.eyebrow}</p>
         )}
         <h2 className="section__title" id="share-title">
-          {focusUpload ? "Share photos" : site.share.headline}
+          {focusUpload ? "Share moments" : site.share.headline}
         </h2>
         <p className="section__body">
           {focusUpload
-            ? "Take new shots or choose several from your camera roll. Name and note are optional."
+            ? "Add photos or short videos from the day. Name and note are optional."
             : site.share.body}
         </p>
       </div>
@@ -452,7 +539,7 @@ export function GuestShare({ focusUpload = false }: GuestShareProps) {
             <input
               type="file"
               name="photo"
-              accept="image/jpeg,image/png,image/webp,image/*"
+              accept="image/jpeg,image/png,image/webp,image/*,video/mp4,video/webm,video/quicktime,video/*"
               multiple
               required={selectedFiles.length === 0}
               onChange={(event) => {
@@ -464,9 +551,13 @@ export function GuestShare({ focusUpload = false }: GuestShareProps) {
               }}
             />
           </label>
-          {selectedFiles.length > 1 ? (
+          {selectedFiles.length > 0 ? (
             <p className="guest-share__file-hint">
-              {selectedFiles.length} photos ready
+              {selectedFiles.length} file
+              {selectedFiles.length === 1 ? "" : "s"} ready
+              {selectedFiles.some(isVideoFile)
+                ? " · videos up to about 40 MB each"
+                : ""}
               {selectedFiles.length >= MAX_UPLOAD_FILES
                 ? ` (max ${MAX_UPLOAD_FILES} at a time)`
                 : ""}
@@ -508,8 +599,8 @@ export function GuestShare({ focusUpload = false }: GuestShareProps) {
             {status === "uploading"
               ? uploadProgress || "Uploading…"
               : selectedFiles.length > 1
-                ? `Share ${selectedFiles.length} photos`
-                : "Share photos"}
+                ? `Share ${selectedFiles.length} moments`
+                : "Share moments"}
           </button>
           {uploadMessage ? (
             <p className="guest-share__message" role="status">

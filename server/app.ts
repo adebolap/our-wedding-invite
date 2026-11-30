@@ -55,43 +55,75 @@ app.post("/photos/lock", (c) => {
   return c.json({ unlocked: false })
 })
 
+const MAX_UPLOAD_FILES = 12
+
+function collectPhotoFiles(value: unknown): File[] {
+  if (value instanceof File) return [value]
+  if (Array.isArray(value)) {
+    return value.filter((entry): entry is File => entry instanceof File)
+  }
+  return []
+}
+
+function photoJson(created: {
+  id: string
+  guest_name: string
+  caption: string
+  mime_type: string
+  created_at: string
+}) {
+  return {
+    id: created.id,
+    guestName: created.guest_name,
+    caption: created.caption,
+    mimeType: created.mime_type,
+    createdAt: created.created_at,
+    url: `/api/photos/${created.id}`,
+  }
+}
+
 // Uploads are open to everyone. Viewing the album requires the PIN.
 app.post("/photos", async (c) => {
   try {
     const form = await c.req.parseBody({ all: true })
-    const file = form.photo
-    if (!(file instanceof File)) {
-      return c.json({ error: "Choose a photo to share." }, 400)
+    const files = collectPhotoFiles(form.photo)
+    if (files.length === 0) {
+      return c.json({ error: "Choose at least one photo to share." }, 400)
     }
-    if (!ALLOWED_MIME.has(file.type)) {
-      return c.json({ error: "Use a JPEG, PNG, or WebP photo." }, 400)
-    }
-    if (file.size > MAX_PHOTO_BYTES) {
-      return c.json({ error: "Keep each photo under about 900 KB." }, 400)
+    if (files.length > MAX_UPLOAD_FILES) {
+      return c.json(
+        { error: `Share up to ${MAX_UPLOAD_FILES} photos at a time.` },
+        400,
+      )
     }
 
-    const bytes = new Uint8Array(await file.arrayBuffer())
     const guestName =
       typeof form.guestName === "string" ? form.guestName : ""
     const caption = typeof form.caption === "string" ? form.caption : ""
+    const createdPhotos = []
 
-    const created = await createGuestPhoto({
-      guestName,
-      caption,
-      mimeType: file.type,
-      bytes,
-    })
+    for (const file of files) {
+      if (!ALLOWED_MIME.has(file.type)) {
+        return c.json({ error: "Use JPEG, PNG, or WebP photos." }, 400)
+      }
+      if (file.size > MAX_PHOTO_BYTES) {
+        return c.json({ error: "Keep each photo under about 900 KB." }, 400)
+      }
+
+      const created = await createGuestPhoto({
+        guestName,
+        caption,
+        mimeType: file.type,
+        bytes: new Uint8Array(await file.arrayBuffer()),
+      })
+      createdPhotos.push(photoJson(created))
+    }
 
     return c.json(
       {
-        photo: {
-          id: created.id,
-          guestName: created.guest_name,
-          caption: created.caption,
-          mimeType: created.mime_type,
-          createdAt: created.created_at,
-          url: `/api/photos/${created.id}`,
-        },
+        // Keep singular `photo` for older clients uploading one file.
+        photo: createdPhotos[0],
+        photos: createdPhotos,
       },
       201,
     )
@@ -100,10 +132,9 @@ app.post("/photos", async (c) => {
       return c.json({ error: error.message }, error.status)
     }
     console.error("create photo failed", error)
-    return c.json({ error: "Could not save that photo." }, 500)
+    return c.json({ error: "Could not save those photos." }, 500)
   }
 })
-
 app.get("/photos", requireAlbumAccess, async (c) => {
   try {
     const photos = await listGuestPhotos()

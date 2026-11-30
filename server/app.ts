@@ -55,7 +55,7 @@ app.post("/photos/lock", (c) => {
   return c.json({ unlocked: false })
 })
 
-const MAX_UPLOAD_FILES = 12
+const MAX_UPLOAD_FILES = 50
 
 function collectPhotoFiles(value: unknown): File[] {
   if (value instanceof File) return [value]

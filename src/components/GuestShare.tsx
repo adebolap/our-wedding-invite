@@ -17,7 +17,7 @@ type Status = "idle" | "loading" | "uploading" | "error" | "ready"
 const MAX_EDGE = 1600
 const JPEG_QUALITY = 0.78
 const TARGET_BYTES = 850_000
-const MAX_UPLOAD_FILES = 12
+const MAX_UPLOAD_FILES = 50
 
 async function readApiJson<T>(response: Response): Promise<T> {
   const contentType = response.headers.get("content-type") || ""

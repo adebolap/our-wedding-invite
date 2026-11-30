@@ -1,4 +1,3 @@
-import { handleUpload, type HandleUploadBody } from "@vercel/blob/client"
 import { Hono } from "hono"
 import { cors } from "hono/cors"
 import {
@@ -17,7 +16,6 @@ import {
   isVideoMime,
   listGuestPhotos,
   MAX_PHOTO_BYTES,
-  MAX_VIDEO_BYTES,
   PhotoError,
 } from "./photos.js"
 
@@ -94,45 +92,8 @@ function mediaJson(created: {
   }
 }
 
-/** Client-side video upload handshake for Vercel Blob. */
-app.post("/photos/upload", async (c) => {
-  if (!blobConfigured()) {
-    return c.json(
-      {
-        error:
-          "Video uploads need a Vercel Blob store. Connect Blob in the Vercel project (sets BLOB_READ_WRITE_TOKEN).",
-      },
-      503,
-    )
-  }
-
-  try {
-    const body = (await c.req.json()) as HandleUploadBody
-    const result = await handleUpload({
-      body,
-      request: c.req.raw,
-      onBeforeGenerateToken: async () => ({
-        allowedContentTypes: [...ALLOWED_VIDEO_MIME],
-        maximumSizeInBytes: MAX_VIDEO_BYTES,
-        addRandomSuffix: true,
-      }),
-    })
-    return c.json(result)
-  } catch (error) {
-    console.error("blob upload handshake failed", error)
-    return c.json(
-      {
-        error:
-          error instanceof Error
-            ? error.message
-            : "Could not start the video upload.",
-      },
-      400,
-    )
-  }
-})
-
 /** Register a video already stored in Blob. */
+
 app.post("/photos/register", async (c) => {
   try {
     const body = await c.req.json().catch(() => ({}))

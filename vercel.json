@@ -48,7 +48,11 @@
   ],
   "rewrites": [
     {
-      "source": "/api/(.*)",
+      "source": "/api/photos/upload",
+      "destination": "/api/photos/upload"
+    },
+    {
+      "source": "/api/((?!photos/upload(?:/.*)?$).*)",
       "destination": "/api/[...route]"
     },
     {
